@@ -332,6 +332,7 @@ a{color:var(--acc);text-decoration:none}
   <main class="main" id="main"></main>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════════════
    БЛІЧ — платформа творців
@@ -343,8 +344,8 @@ a{color:var(--acc);text-decoration:none}
 
 /* ─── ⚙ НАЛАШТУВАННЯ ─── */
 const CFG = {
-  SUPABASE_URL: 'https://qcfhdrqrafwpobwfvgfd.supabase.co',      // напр. https://abcdefgh.supabase.co
-  SUPABASE_KEY: 'sb_publishable_6Z9lqveRdfYngqBVIsCtHg_G88dEBVM'       // ключ anon public
+  SUPABASE_URL: 'https://qcfhdrqrafwpobwfvgfd.supabase.co',
+  SUPABASE_KEY: 'sb_publishable_6Z9lqveRdfYngqBVIsCtHg_G88dEBVM'
 };
 /* Порожні = все зберігається лише у вашому браузері. */
 
@@ -885,6 +886,73 @@ async function describe(f,file){
     setTimeout(()=>i.classList.remove('need'),1500); }
 }
 
+/* ═══════════ ВІДЕО: прев'ю-кадр + оптимізація для плавного стрімінгу ═══════════
+   Телефонні/скрін-записи мають службові дані (moov atom) у кінці файлу —
+   через це відео при стрімінгу «зависає» на першому кадрі й стрибає.
+   Нижче: (1) знімаємо кадр для легкого прев'ю в стрічці (замість важкого <video>),
+   (2) переставляємо moov atom на початок файлу (без перекодування, тому швидко). */
+
+function makeVideoThumb(file){
+  return new Promise((resolve)=>{
+    let done=false;
+    const url=URL.createObjectURL(file);
+    const v=document.createElement('video');
+    v.preload='auto'; v.muted=true; v.playsInline=true; v.src=url;
+    const finish=(blob)=>{ if(done)return; done=true; URL.revokeObjectURL(url); resolve(blob||null); };
+    const capture=()=>{
+      try{
+        const c=document.createElement('canvas');
+        c.width=v.videoWidth||320; c.height=v.videoHeight||180;
+        c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+        c.toBlob(b=>finish(b),'image/jpeg',.82);
+      }catch(e){ finish(null); }
+    };
+    v.onloadedmetadata=()=>{
+      const t=Math.min(1,(v.duration||2)*0.1)||0.1;
+      try{ v.currentTime=t; }catch(e){ capture(); }
+    };
+    v.onseeked=capture;
+    v.onerror=()=>finish(null);
+    setTimeout(()=>finish(null),8000);
+  });
+}
+
+let _ffmpegPromise=null;
+function loadFFmpeg(){
+  if(_ffmpegPromise) return _ffmpegPromise;
+  _ffmpegPromise=(async()=>{
+    if(!window.FFmpeg) return null;
+    const { createFFmpeg }=window.FFmpeg;
+    const ff=createFFmpeg({ log:false });
+    await ff.load();
+    return ff;
+  })().catch(()=>null);
+  return _ffmpegPromise;
+}
+
+async function optimizeVideo(file, onProgress){
+  try{
+    if(!window.FFmpeg) return file;
+    if(file.size>220*1024*1024) return file;   // завеликий для браузерної обробки — вантажимо як є
+    const ff=await loadFFmpeg();
+    if(!ff) return file;
+    const { fetchFile }=window.FFmpeg;
+    const stamp=Date.now();
+    const inName='in_'+stamp+'.'+(file.name.split('.').pop()||'mp4');
+    const outName='out_'+stamp+'.mp4';
+    ff.FS('writeFile', inName, await fetchFile(file));
+    if(onProgress) onProgress(45,'Оптимізуємо відео для плавного відтворення…');
+    await ff.run('-i', inName, '-movflags', '+faststart', '-c', 'copy', outName);
+    const data=ff.FS('readFile', outName);
+    try{ ff.FS('unlink', inName); ff.FS('unlink', outName); }catch(e){}
+    return new File([new Blob([data.buffer],{type:'video/mp4'})],
+      file.name.replace(/\.[^.]+$/,'')+'.mp4', { type:'video/mp4' });
+  }catch(e){
+    console.warn('optimizeVideo: не вдалось, вантажимо оригінал', e);
+    return file;
+  }
+}
+
 async function doPublish(f,file,url,title,desc,d,m){
   const dlg=m.querySelector('.dlg');
   dlg.innerHTML='<h2>Публікуємо…</h2><p class="d" id="ps">Готуємо файл…</p>' +
@@ -894,18 +962,35 @@ async function doPublish(f,file,url,title,desc,d,m){
   step(15,'Готуємо файл…');
 
   let fileUrl=url, thumb='', id=uid(), local=true;
+  const isVideo=(file.type||'').startsWith('video/');
+  let uploadFile=file, thumbBlob=null;
 
   if(online()){
     try{
-      step(35,'Завантажуємо на сервер…');
-      const path=S.me.id+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.'+(file.name.split('.').pop()||'bin');
-      const up=await S.db.storage.from('media').upload(path,file,{ upsert:false, contentType:file.type||undefined });
+      if(isVideo){
+        step(20,'Знімаємо кадр для прев\'ю…');
+        thumbBlob=await makeVideoThumb(file);
+        uploadFile=await optimizeVideo(file, step);
+      }
+      step(50,'Завантажуємо на сервер…');
+      const ext=(uploadFile.name.split('.').pop()||'bin');
+      const path=S.me.id+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.'+ext;
+      const up=await S.db.storage.from('media').upload(path,uploadFile,{ upsert:false, contentType:uploadFile.type||undefined });
       if(up.error) throw up.error;
       fileUrl=S.db.storage.from('media').getPublicUrl(path).data.publicUrl;
-      step(70,'Зберігаємо в базі…');
+
+      if(thumbBlob){
+        try{
+          const tpath=S.me.id+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'-thumb.jpg';
+          const tup=await S.db.storage.from('media').upload(tpath,thumbBlob,{ upsert:false, contentType:'image/jpeg' });
+          if(!tup.error) thumb=S.db.storage.from('media').getPublicUrl(tpath).data.publicUrl;
+        }catch(e){}
+      }
+
+      step(80,'Зберігаємо в базі…');
       const { data, error }=await S.db.from('items').insert({
-        flag:f.k, title, description:desc, file_url:fileUrl, ext:(file.name.split('.').pop()||'').toLowerCase(),
-        size:file.size, duration:Math.round(d)||null,
+        flag:f.k, title, description:desc, file_url:fileUrl, thumb_url:thumb||null,
+        ext:ext.toLowerCase(), size:uploadFile.size, duration:Math.round(d)||null,
         author_id:S.me.id, author_name:S.me.name, author_avatar:S.me.avatar||''
       }).select().single();
       if(error) throw error;
@@ -924,8 +1009,8 @@ async function doPublish(f,file,url,title,desc,d,m){
   }
 
   step(90,'Майже готово…');
-  const item={ id, flag:f.k, title, desc, url:fileUrl, thumb, ext:(file.name.split('.').pop()||'').toLowerCase(),
-    size:file.size, dur:Math.round(d)||0, author:{ id:S.me.id, name:S.me.name, avatar:S.me.avatar||'' },
+  const item={ id, flag:f.k, title, desc, url:fileUrl, thumb, ext:(uploadFile.name.split('.').pop()||'').toLowerCase(),
+    size:uploadFile.size, dur:Math.round(d)||0, author:{ id:S.me.id, name:S.me.name, avatar:S.me.avatar||'' },
     likes:0, views:0, rateSum:0, rateCnt:0, comments:[], at:Date.now(), local };
   S.items.unshift(item);
   LS.save();
