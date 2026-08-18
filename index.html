@@ -592,7 +592,8 @@ function thumbHTML(i){
   const k=kindOf(i);
   if(i.thumb) return '<img src="'+esc(i.thumb)+'" alt="" loading="lazy">';
   if(k==='image'&&i.url) return '<img src="'+esc(i.url)+'" alt="" loading="lazy">';
-  if(k==='video'&&i.url) return '<video src="'+esc(i.url)+'#t=1" muted preload="metadata"></video>';
+  /* без реального прев'ю НЕ рендерим <video> у стрічці — саме важкі відео-елементи
+     в картках спричиняли гальмування й «тремтіння» кліків по всій сторінці */
   const ic={audio:'♪',doc:'📄',video:'▶',image:'✦'}[k];
   return '<div class="ph">'+ic+'</div>';
 }
@@ -663,6 +664,8 @@ function playerHTML(i){
   if(/^(txt|md)$/i.test(i.ext||'')) return '<iframe src="'+esc(i.url)+'" title="'+esc(i.title)+'"></iframe>';
   if(/^(docx)$/i.test(i.ext||'')) return '<div class="doc" id="docview"><div class="di">📄</div>Завантажуємо документ…</div>';
   if(/^(epub)$/i.test(i.ext||'')) return '<div id="epubview" style="height:74vh;background:#fff;border-radius:var(--r)"></div>';
+  if(/^(fb2)$/i.test(i.ext||'')) return '<div class="doc" id="fb2view"><div class="di">📄</div>Завантажуємо книгу…</div>';
+  if(/^(rtf)$/i.test(i.ext||'')) return '<div class="doc" id="rtfview"><div class="di">📄</div>Завантажуємо документ…</div>';
   return '<div class="doc"><div class="di">📄</div>Цей формат браузер не показує.<br>' +
     'Натисніть «Завантажити», щоб відкрити у себе.</div>';
 }
@@ -710,6 +713,51 @@ async function mountDocPreview(i){
       nav.querySelector('#epNext').onclick=()=>rendition.next();
     }catch(e){
       el.outerHTML='<div class="doc"><div class="di">📄</div>Не вдалося показати книгу.<br>Натисніть «Завантажити», щоб відкрити у себе.</div>';
+    }
+    return;
+  }
+  if(ext==='fb2'){
+    const el=document.getElementById('fb2view'); if(!el)return;
+    try{
+      const res=await fetch(i.url); if(!res.ok) throw new Error('fetch fail');
+      const text=await res.text();
+      const xml=new DOMParser().parseFromString(text,'application/xml');
+      if(xml.querySelector('parsererror')) throw new Error('bad xml');
+      let html='';
+      const walk=node=>{
+        for(const child of node.children){
+          const tag=child.tagName.toLowerCase().replace(/^.*:/,'');
+          if(tag==='title') html+='<h3>'+esc(child.textContent.trim())+'</h3>';
+          else if(tag==='p') html+='<p>'+esc(child.textContent)+'</p>';
+          else if(tag==='section'||tag==='body') walk(child);
+          else if(tag==='empty-line') html+='<br>';
+        }
+      };
+      const bodies=xml.getElementsByTagName('body');
+      for(const b of bodies) walk(b);
+      el.outerHTML='<div class="doc" style="text-align:left;max-height:78vh;overflow:auto;padding:26px 30px;' +
+        'background:var(--surf);border-radius:var(--r)">'+(html||'<p>Порожня книга</p>')+'</div>';
+    }catch(e){
+      el.innerHTML='<div class="di">📄</div>Не вдалося показати книгу.<br>Натисніть «Завантажити», щоб відкрити у себе.';
+    }
+    return;
+  }
+  if(ext==='rtf'){
+    const el=document.getElementById('rtfview'); if(!el)return;
+    try{
+      const res=await fetch(i.url); if(!res.ok) throw new Error('fetch fail');
+      const raw=await res.text();
+      let s=raw;
+      s=s.replace(/\{\*\\[^{}]*\}/g,'');
+      s=s.replace(/\\'([0-9a-fA-F]{2})/g,(_,h)=>String.fromCharCode(parseInt(h,16)));
+      s=s.replace(/\\par[d]?\b/g,'\n').replace(/\\tab\b/g,'\t').replace(/\\line\b/g,'\n');
+      s=s.replace(/\\[a-zA-Z]+-?\d*[ ]?/g,'');
+      s=s.replace(/[{}]/g,'');
+      s=s.replace(/\n{3,}/g,'\n\n').trim();
+      el.outerHTML='<div class="doc" style="text-align:left;max-height:78vh;overflow:auto;padding:26px 30px;' +
+        'background:var(--surf);border-radius:var(--r);white-space:pre-wrap">'+esc(s)+'</div>';
+    }catch(e){
+      el.innerHTML='<div class="di">📄</div>Не вдалося показати документ.<br>Натисніть «Завантажити», щоб відкрити у себе.';
     }
   }
 }
@@ -1249,3 +1297,4 @@ document.addEventListener('keydown', e=>{
 </script>
 </body>
 </html>
+
