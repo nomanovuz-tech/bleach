@@ -648,6 +648,7 @@ function viewItem(){
         '<time>'+ago(c.at)+'</time><p>'+esc(c.text)+'</p></span></div>').join('') +
     '</div></div>';
   loadComments(i);
+  mountDocPreview(i);
 }
 
 function playerHTML(i){
@@ -655,12 +656,62 @@ function playerHTML(i){
   if(!i.url) return '<div class="doc"><div class="di">📄</div>Файл недоступний</div>';
   if(k==='image') return '<img src="'+esc(i.url)+'" alt="'+esc(i.title)+'">';
   if(k==='video') return '<video src="'+esc(i.url)+'" controls playsinline preload="metadata" ' +
+    (i.thumb?'poster="'+esc(i.thumb)+'" ':'') +
     (F(i.flag).ratio==='tall'?'style="max-height:78vh;width:auto"':'')+'></video>';
   if(k==='audio') return '<audio src="'+esc(i.url)+'" controls preload="metadata"></audio>';
   if((i.ext||'').toLowerCase()==='pdf') return '<iframe src="'+esc(i.url)+'" title="'+esc(i.title)+'"></iframe>';
   if(/^(txt|md)$/i.test(i.ext||'')) return '<iframe src="'+esc(i.url)+'" title="'+esc(i.title)+'"></iframe>';
+  if(/^(docx)$/i.test(i.ext||'')) return '<div class="doc" id="docview"><div class="di">📄</div>Завантажуємо документ…</div>';
+  if(/^(epub)$/i.test(i.ext||'')) return '<div id="epubview" style="height:74vh;background:#fff;border-radius:var(--r)"></div>';
   return '<div class="doc"><div class="di">📄</div>Цей формат браузер не показує.<br>' +
     'Натисніть «Завантажити», щоб відкрити у себе.</div>';
+}
+
+/* ═══════════ docx/epub: підвантажуємо бібліотеку лише за потреби ═══════════ */
+const _scriptCache={};
+function loadScriptOnce(src){
+  if(_scriptCache[src]) return _scriptCache[src];
+  _scriptCache[src]=new Promise((resolve,reject)=>{
+    const s=document.createElement('script'); s.src=src;
+    s.onload=resolve; s.onerror=()=>reject(new Error('script load fail: '+src));
+    document.head.appendChild(s);
+  });
+  return _scriptCache[src];
+}
+
+async function mountDocPreview(i){
+  const ext=(i.ext||'').toLowerCase();
+  if(ext==='docx'){
+    const el=document.getElementById('docview'); if(!el)return;
+    try{
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js');
+      const res=await fetch(i.url); if(!res.ok) throw new Error('fetch fail');
+      const buf=await res.arrayBuffer();
+      const out=await window.mammoth.convertToHtml({ arrayBuffer:buf });
+      el.outerHTML='<div class="doc" style="text-align:left;max-height:78vh;overflow:auto;padding:26px 30px;' +
+        'background:var(--surf);border-radius:var(--r)">'+out.value+'</div>';
+    }catch(e){
+      el.innerHTML='<div class="di">📄</div>Не вдалося показати документ.<br>Натисніть «Завантажити», щоб відкрити у себе.';
+    }
+    return;
+  }
+  if(ext==='epub'){
+    const el=document.getElementById('epubview'); if(!el)return;
+    try{
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/epubjs/dist/epub.min.js');
+      const book=window.ePub(i.url);
+      const rendition=book.renderTo(el,{ width:'100%', height:'100%' });
+      await rendition.display();
+      const nav=document.createElement('div');
+      nav.style.cssText='display:flex;justify-content:space-between;margin-top:8px';
+      nav.innerHTML='<button class="ab" id="epPrev">← Назад</button><button class="ab" id="epNext">Далі →</button>';
+      el.after(nav);
+      nav.querySelector('#epPrev').onclick=()=>rendition.prev();
+      nav.querySelector('#epNext').onclick=()=>rendition.next();
+    }catch(e){
+      el.outerHTML='<div class="doc"><div class="di">📄</div>Не вдалося показати книгу.<br>Натисніть «Завантажити», щоб відкрити у себе.</div>';
+    }
+  }
 }
 
 /* ── сторінка автора ── */
@@ -898,7 +949,10 @@ function makeVideoThumb(file){
     const url=URL.createObjectURL(file);
     const v=document.createElement('video');
     v.preload='auto'; v.muted=true; v.playsInline=true; v.src=url;
-    const finish=(blob)=>{ if(done)return; done=true; URL.revokeObjectURL(url); resolve(blob||null); };
+    /* без додавання в DOM метадані/перемотка ненадійно працюють у частині браузерів */
+    v.style.cssText='position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0';
+    document.body.appendChild(v);
+    const finish=(blob)=>{ if(done)return; done=true; URL.revokeObjectURL(url); v.remove(); resolve(blob||null); };
     const capture=()=>{
       try{
         const c=document.createElement('canvas');
