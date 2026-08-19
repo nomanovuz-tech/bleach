@@ -358,11 +358,12 @@ const FLAGS = [
     ok:/^video\//, ext:/\.(mp4|webm|mov|m4v)$/i,
     say:'коротке вертикальне відео', made:'Зніміть на телефон або зробіть у CapCut' },
   { k:'books',  n:'Книги',       i:'📖', g:'g5', ratio:'book',  accept:'.txt,.md,.epub,.pdf,.doc,.docx,.rtf,.fb2,text/*,application/pdf',
-    ok:/^(text\/|application\/(pdf|epub|msword|vnd\.openxmlformats|rtf))/,
+    ok:/^(text\/(plain|markdown)|application\/pdf|application\/epub\+zip|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/(x-)?rtf|text\/rtf|application\/vnd\.oasis\.opendocument\.text)$/,
     ext:/\.(txt|md|epub|pdf|doc|docx|rtf|fb2|odt)$/i,
     say:'текст: TXT, MD, PDF, EPUB, DOCX', made:'Напишіть у Word, Google Docs чи Obsidian' },
   { k:'decks',  n:'Презентації', i:'▤', g:'g3', ratio:'',      accept:'.pdf,.ppt,.pptx,.odp,.key,application/pdf',
-    ok:/^(application\/(pdf|vnd)|text\/html)/, ext:/\.(pdf|ppt|pptx|odp|key)$/i,
+    ok:/^(application\/pdf|application\/vnd\.ms-powerpoint|application\/vnd\.openxmlformats-officedocument\.presentationml\.presentation|application\/vnd\.oasis\.opendocument\.presentation)$/,
+    ext:/\.(pdf|ppt|pptx|odp|key)$/i,
     say:'слайди: PDF, PPTX', made:'Зробіть у PowerPoint, Google Slides чи Canva' },
   { k:'pins',   n:'Піни',        i:'✦', g:'g5', ratio:'sq',    accept:'image/*',
     ok:/^image\//, ext:/\.(jpg|jpeg|png|gif|webp|avif|svg)$/i,
@@ -1297,4 +1298,5 @@ document.addEventListener('keydown', e=>{
 </script>
 </body>
 </html>
+
 
